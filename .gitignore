@@ -1,0 +1,13 @@
+# Node
+*.log
+*.log.*
+node_modules
+
+# Local agent/editor state
+.omx/
+.cursor/
+
+out/
+dist/
+code.js
+ui.js
