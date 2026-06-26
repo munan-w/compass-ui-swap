@@ -36,11 +36,6 @@ export function extractOverrides(instance: InstanceNode): ComponentOverrides {
     effects: instance.effects || [],
   };
 
-  // Extract text overrides
-  if (instance.characters !== undefined) {
-    overrides.textOverrides.set('', instance.characters);
-  }
-
   // Extract property overrides
   if (instance.componentProperties) {
     for (const [key, prop] of Object.entries(instance.componentProperties)) {
@@ -48,12 +43,8 @@ export function extractOverrides(instance: InstanceNode): ComponentOverrides {
         overrides.textOverrides.set(key, prop.value as string);
       } else if (prop.type === 'BOOLEAN') {
         overrides.booleanOverrides.set(key, prop.value as boolean);
-      } else if (prop.type === 'INSTANCE_SWAP') {
-        const swapValue = prop.value as InstanceSwapPreferredValue;
-        if (swapValue && typeof swapValue === 'object' && 'type' in swapValue) {
-          // Handle instance swap
-          overrides.instanceSwaps.set(key, '');
-        }
+      } else if (prop.type === 'INSTANCE_SWAP' && typeof prop.value === 'string') {
+        overrides.instanceSwaps.set(key, prop.value);
       }
     }
   }
@@ -77,17 +68,14 @@ function extractNestedOverrides(
     
     if (node.componentProperties) {
       for (const [key, prop] of Object.entries(node.componentProperties)) {
-        const fullPath = `${instancePath}.${key}`;
+        const fullPath = `${instancePath}/${key}`;
         
         if (prop.type === 'TEXT') {
           overrides.textOverrides.set(fullPath, prop.value as string);
         } else if (prop.type === 'BOOLEAN') {
           overrides.booleanOverrides.set(fullPath, prop.value as boolean);
-        } else if (prop.type === 'INSTANCE_SWAP') {
-          const swapValue = prop.value as InstanceSwapPreferredValue;
-          if (swapValue && typeof swapValue === 'object' && 'type' in swapValue) {
-            overrides.instanceSwaps.set(fullPath, '');
-          }
+        } else if (prop.type === 'INSTANCE_SWAP' && typeof prop.value === 'string') {
+          overrides.instanceSwaps.set(fullPath, prop.value);
         }
       }
     }
@@ -118,10 +106,10 @@ export async function applyOverrides(
   }
 
   // Apply constraints
-  if (instance.constraints) {
-    instance.constraints.horizontal = overrides.constraints.horizontal;
-    instance.constraints.vertical = overrides.constraints.vertical;
-  }
+  instance.constraints = {
+    horizontal: overrides.constraints.horizontal,
+    vertical: overrides.constraints.vertical,
+  };
 
   // Apply rotation
   if (overrides.rotation !== 0) {
@@ -136,12 +124,7 @@ export async function applyOverrides(
 
   // Collect text and boolean overrides for component properties
   for (const [path, value] of overrides.textOverrides.entries()) {
-    if (path === '') {
-      // Root text override - apply directly if instance has characters
-      if (instance.characters !== undefined) {
-        instance.characters = value;
-      }
-    } else if (!path.includes('/')) {
+    if (!path.includes('/')) {
       // Direct component property (not nested)
       propertyOverrides[path] = value;
     } else {
@@ -163,17 +146,14 @@ export async function applyOverrides(
   // Apply component property overrides in batch
   if (Object.keys(propertyOverrides).length > 0 && instance.componentProperties) {
     try {
-      await instance.setPropertiesAsync(propertyOverrides);
+      instance.setProperties(propertyOverrides);
     } catch (error) {
       console.warn('Failed to apply some property overrides:', error);
     }
   }
 
-  // Apply instance swaps
-  for (const [path] of overrides.instanceSwaps.entries()) {
-    // Instance swaps are handled separately during component swap
-    // This is a placeholder for future implementation
-  }
+  // Instance swap overrides are captured for future support; Figma's swapComponent
+  // handles top-level component swapping with its own override-preservation rules.
 }
 
 /**
@@ -193,7 +173,8 @@ async function applyNestedTextOverride(
       return;
     }
     const childName = parts[i];
-    const child = current.children.find(c => c.name === childName);
+    const children = current.children as readonly SceneNode[];
+    const child: SceneNode | undefined = children.find(c => c.name === childName);
     if (!child) {
       return;
     }
@@ -209,7 +190,7 @@ async function applyNestedTextOverride(
     const prop = current.componentProperties[propName];
     if (prop.type === 'TEXT') {
       try {
-        await current.setPropertiesAsync({ [propName]: value });
+        current.setProperties({ [propName]: value });
       } catch (error) {
         console.warn(`Failed to apply nested text override at ${path}:`, error);
       }
@@ -234,7 +215,8 @@ async function applyNestedBooleanOverride(
       return;
     }
     const childName = parts[i];
-    const child = current.children.find(c => c.name === childName);
+    const children = current.children as readonly SceneNode[];
+    const child: SceneNode | undefined = children.find(c => c.name === childName);
     if (!child) {
       return;
     }
@@ -250,7 +232,7 @@ async function applyNestedBooleanOverride(
     const prop = current.componentProperties[propName];
     if (prop.type === 'BOOLEAN') {
       try {
-        await current.setPropertiesAsync({ [propName]: value });
+        current.setProperties({ [propName]: value });
       } catch (error) {
         console.warn(`Failed to apply nested boolean override at ${path}:`, error);
       }

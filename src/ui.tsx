@@ -14,12 +14,6 @@ interface ComponentMatch {
   matchType: 'exact' | 'fuzzy' | 'manual' | 'none';
 }
 
-interface InstanceInfo {
-  id: string;
-  name: string;
-  componentId: string | null;
-}
-
 interface ValidationResult {
   isValid: boolean;
   errors: string[];
@@ -39,85 +33,53 @@ function App() {
   const [libraryValidation, setLibraryValidation] = useState<ValidationResult | null>(null);
   const [selectionValidation, setSelectionValidation] = useState<ValidationResult | null>(null);
   const [matches, setMatches] = useState<ComponentMatch[]>([]);
-  const [instances, setInstances] = useState<InstanceInfo[]>([]);
   const [selectedMatches, setSelectedMatches] = useState<Set<string>>(new Set());
-  const [manualMappings, setManualMappings] = useState<Record<string, string>>({});
   const [isSwapping, setIsSwapping] = useState(false);
   const [swapProgress, setSwapProgress] = useState<{ total: number; completed: number; current?: string } | null>(null);
   const [swapResults, setSwapResults] = useState<SwapResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isConnected, setIsConnected] = useState(false);
-  const [messageCount, setMessageCount] = useState(0);
-  const [lastMessageType, setLastMessageType] = useState<string | null>(null);
 
   useEffect(() => {
-    // #region agent log
-    fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:53',message:'useEffect hook initialized',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
-    // #endregion
-    console.log('[DEBUG] UI useEffect hook initialized');
-    
-    // Listen for messages from plugin code
-    window.onmessage = (event: MessageEvent) => {
-      // #region agent log
-      fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:57',message:'Message received from plugin',data:{hasPluginMessage:!!event.data.pluginMessage,messageType:event.data.pluginMessage?.type},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
-      // #endregion
+    const handleMessage = (event: MessageEvent) => {
       try {
-        setIsConnected(true);
-        setMessageCount(prev => prev + 1);
         const msg = event.data.pluginMessage;
-        setLastMessageType(msg?.type || 'unknown');
-        
-        console.log('[DEBUG] Message received from plugin', { 
-          type: msg?.type, 
-          hasMatches: !!msg?.matches, 
-          matchCount: msg?.matches?.length 
-        });
-        
+
         if (!msg || !msg.type) {
-          console.warn('[WARN] Received message without type:', event.data);
           return;
         }
-        
+
         switch (msg.type) {
           case 'library-validation':
-            console.log('[DEBUG] Processing library-validation', { isValid: msg.isValid });
             setLibraryValidation(msg);
             setError(null);
             break;
           case 'selection-validation':
             setSelectionValidation(msg);
             break;
-          case 'matches-found':
-            console.log('[DEBUG] Processing matches-found', { 
-              matchCount: msg.matches?.length, 
-              firstMatchStructure: msg.matches?.[0] 
-            });
+          case 'matches-found': {
             if (!msg.matches || !Array.isArray(msg.matches)) {
-              console.error('[ERROR] Invalid matches data received:', msg);
               setError('Invalid matches data received from plugin.');
               return;
             }
-            // Validate each match has required fields
-            const validMatches = msg.matches.filter((m: any) => {
-              const isValid = m && typeof m === 'object' && 
-                typeof m.oldComponentId === 'string' && 
-                typeof m.oldComponentName === 'string';
-              if (!isValid) {
-                console.warn('[WARN] Invalid match structure:', m);
+
+            const validMatches = msg.matches.filter((match: unknown): match is ComponentMatch => {
+              if (!match || typeof match !== 'object') {
+                return false;
               }
-              return isValid;
+
+              const maybeMatch = match as Partial<ComponentMatch>;
+              return typeof maybeMatch.oldComponentId === 'string' &&
+                typeof maybeMatch.oldComponentName === 'string';
             });
-            console.log('[DEBUG] Validated matches', { total: msg.matches.length, valid: validMatches.length });
             setMatches(validMatches);
-            setInstances(msg.instances || []);
-            // Auto-select all matched components
+
             const matchedIds = validMatches
               .filter((m: ComponentMatch) => m.compassComponentId !== null && m.oldComponentId)
               .map((m: ComponentMatch) => m.oldComponentId);
-            console.log('[DEBUG] Auto-selected matches', { selectedCount: matchedIds.length });
             setSelectedMatches(new Set(matchedIds));
             setError(null);
             break;
+          }
           case 'swap-progress':
             setSwapProgress(msg);
             break;
@@ -126,55 +88,33 @@ function App() {
             setIsSwapping(false);
             setSwapProgress(null);
             break;
-          case 'test-response':
-            console.log('[DEBUG] Test response received', msg);
-            setError(`✓ Connection test successful! (${new Date(msg.timestamp).toLocaleTimeString()})`);
-            setTimeout(() => setError(null), 3000);
-            break;
           case 'error':
             setError(msg.message || 'An error occurred');
-            console.error('[ERROR] Error from plugin:', msg.message);
             break;
-          default:
-            console.warn('[WARN] Unknown message type:', msg.type);
         }
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
-        console.error('[ERROR] Error processing message:', error, event.data);
         setError(`Error processing message: ${errorMsg}`);
       }
     };
-    
-    console.log('[DEBUG] Message handler registered');
-    
-    // Request initial library validation
+
+    window.addEventListener('message', handleMessage);
+
     try {
-      // #region agent log
-      fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:145',message:'Sending request-validation message',data:{hasParent:typeof parent !== 'undefined'},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
-      // #endregion
       parent.postMessage({ pluginMessage: { type: 'request-validation' } }, '*');
-      // #region agent log
-      fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:147',message:'request-validation message sent successfully',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
-      // #endregion
-      console.log('[DEBUG] Initial validation request sent');
     } catch (err) {
-      // #region agent log
-      fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:149',message:'Failed to send request-validation',data:{error:err instanceof Error ? err.message : String(err)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
-      // #endregion
-      console.error('[ERROR] Failed to send initial validation request:', err);
       setError('Failed to connect to plugin. Please reload the plugin.');
     }
+
+    return () => window.removeEventListener('message', handleMessage);
   }, []);
 
   const handleAnalyze = () => {
-    console.log('[DEBUG] Analyze button clicked');
     setError(null);
     try {
       parent.postMessage({ pluginMessage: { type: 'analyze-selection' } }, '*');
-      console.log('[DEBUG] Analyze message sent to plugin');
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
-      console.error('[ERROR] Failed to send analyze message:', error);
       setError(`Failed to send analyze message: ${errorMsg}`);
     }
   };
@@ -197,8 +137,7 @@ function App() {
     parent.postMessage({
       pluginMessage: {
         type: 'swap-components',
-        matches: matchesToSwap,
-        manualMappings
+        matches: matchesToSwap
       }
     }, '*');
   };
@@ -229,25 +168,6 @@ function App() {
   return (
     <div style={{ padding: '16px', fontFamily: 'Inter, sans-serif', fontSize: '12px' }}>
       <h2 style={{ marginTop: 0, marginBottom: '16px' }}>Compass UI Swap</h2>
-
-      {/* Debug Info Panel */}
-      <div style={{
-        padding: '8px',
-        marginBottom: '16px',
-        backgroundColor: '#F0F0F0',
-        borderRadius: '4px',
-        fontSize: '10px',
-        color: '#333'
-      }}>
-        <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Debug Info:</div>
-        <div>Status: {isConnected ? `Connected (${messageCount} messages)` : 'Disconnected'}</div>
-        <div>Last Message: {lastMessageType || 'None'}</div>
-        <div>Matches: {matches.length}</div>
-        <div>Selected: {selectedMatches.size}</div>
-        {matches.length > 0 && (
-          <div>First match keys: {Object.keys(matches[0]).join(', ')}</div>
-        )}
-      </div>
 
       {/* Error Display */}
       {error && (
@@ -306,34 +226,6 @@ function App() {
           ))}
         </div>
       )}
-
-      {/* Test Connection Button */}
-      <button
-        onClick={() => {
-          console.log('[DEBUG] Test connection button clicked');
-          setError(null);
-          try {
-            parent.postMessage({ pluginMessage: { type: 'test-connection' } }, '*');
-            setError('Test message sent - check console');
-            setTimeout(() => setError(null), 2000);
-          } catch (err) {
-            setError('Failed to send test: ' + (err instanceof Error ? err.message : String(err)));
-          }
-        }}
-        style={{
-          width: '100%',
-          padding: '8px',
-          marginBottom: '8px',
-          backgroundColor: '#9E9E9E',
-          color: 'white',
-          border: 'none',
-          borderRadius: '4px',
-          cursor: 'pointer',
-          fontSize: '11px'
-        }}
-      >
-        Test Connection
-      </button>
 
       {/* Analyze Button */}
       <button
@@ -525,40 +417,10 @@ function App() {
   );
 }
 
-// Initialize React app
-// #region agent log
-fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:514',message:'React initialization started',data:{documentReady:document.readyState,bodyExists:!!document.body},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-// #endregion
-const reactPageElement = document.getElementById('react-page');
-// #region agent log
-fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:516',message:'React root element lookup',data:{hasElement:!!reactPageElement,elementId:reactPageElement?.id,bodyHTML:document.body?.innerHTML?.substring(0,100)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-// #endregion
-console.log('[DEBUG] React root initialization', { hasElement: !!reactPageElement });
-if (!reactPageElement) {
-  // #region agent log
-  fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:519',message:'React root element NOT FOUND',data:{bodyHTML:document.body?.innerHTML?.substring(0,200)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-  // #endregion
-  console.error('[ERROR] React page element not found!');
-  document.body.innerHTML = '<div style="padding: 20px; color: red;">Error: React page element not found</div>';
-} else {
-  try {
-    // #region agent log
-    fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:523',message:'Creating React root',data:{elementExists:!!reactPageElement},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-    // #endregion
-    const root = createRoot(reactPageElement);
-    // #region agent log
-    fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:525',message:'Rendering App component',data:{rootCreated:!!root},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-    // #endregion
-    console.log('[DEBUG] Rendering App component');
-    root.render(<App />);
-    // #region agent log
-    fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:528',message:'App component rendered successfully',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-    // #endregion
-  } catch (error) {
-    // #region agent log
-    fetch('http://127.0.0.1:7243/ingest/6bb9beb8-561e-4220-ac43-cfe54128a3c6',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ui.tsx:530',message:'React render ERROR',data:{error:error instanceof Error ? error.message : String(error),stack:error instanceof Error ? error.stack : undefined},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-    // #endregion
-    console.error('[ERROR] Failed to render React app:', error);
-    reactPageElement.innerHTML = '<div style="padding: 20px; color: red;">Error rendering app: ' + (error instanceof Error ? error.message : String(error)) + '</div>';
-  }
+const rootElement = document.getElementById('compass-plugin-root');
+
+if (!rootElement) {
+  throw new Error('Compass plugin root element not found. UI bundle may be running outside the plugin iframe.');
 }
+
+createRoot(rootElement).render(<App />);

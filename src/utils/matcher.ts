@@ -9,6 +9,8 @@ export interface ComponentMatch {
   matchType: 'exact' | 'fuzzy' | 'manual' | 'none';
 }
 
+type SearchableNode = PageNode | SceneNode;
+
 /**
  * Calculate Levenshtein distance between two strings
  */
@@ -56,7 +58,7 @@ function normalizeName(name: string): string {
  * Get all components from Compass library
  * Searches both local pages and library components (via instances)
  */
-function getCompassComponents(): ComponentNode[] {
+async function getCompassComponents(): Promise<ComponentNode[]> {
   const components: ComponentNode[] = [];
   const componentIds = new Set<string>();
   
@@ -71,7 +73,7 @@ function getCompassComponents(): ComponentNode[] {
   // Library components are accessible through instances that reference them
   for (const page of figma.root.children) {
     if (page.type === 'PAGE') {
-      findLibraryComponents(page, components, componentIds);
+      await findLibraryComponents(page, components, componentIds);
     }
   }
   
@@ -81,15 +83,15 @@ function getCompassComponents(): ComponentNode[] {
 /**
  * Find library components by examining instances
  */
-function findLibraryComponents(
-  node: SceneNode,
+async function findLibraryComponents(
+  node: SearchableNode,
   components: ComponentNode[],
   componentIds: Set<string>
-): void {
-  if (node.type === 'INSTANCE' && node.mainComponent) {
-    const comp = node.mainComponent;
+): Promise<void> {
+  if (node.type === 'INSTANCE') {
+    const comp = await node.getMainComponentAsync();
     // Check if this looks like a Compass component (you may want to add more specific checks)
-    if (!componentIds.has(comp.id)) {
+    if (comp && !componentIds.has(comp.id)) {
       components.push(comp);
       componentIds.add(comp.id);
     }
@@ -97,7 +99,7 @@ function findLibraryComponents(
   
   if ('children' in node) {
     for (const child of node.children) {
-      findLibraryComponents(child, components, componentIds);
+      await findLibraryComponents(child, components, componentIds);
     }
   }
 }
@@ -106,7 +108,7 @@ function findLibraryComponents(
  * Recursively find all components in a node
  */
 function findComponents(
-  node: SceneNode,
+  node: SearchableNode,
   components: ComponentNode[],
   componentIds: Set<string>
 ): void {
@@ -148,7 +150,7 @@ function compareVisualProperties(
   // Compare fills
   const fills1 = comp1.fills;
   const fills2 = comp2.fills;
-  if (fills1.length === fills2.length && fills1.length > 0) {
+  if (fills1 !== figma.mixed && fills2 !== figma.mixed && fills1.length === fills2.length && fills1.length > 0) {
     score += 0.2;
   }
   factors += 0.2;
@@ -159,11 +161,11 @@ function compareVisualProperties(
 /**
  * Match components to Compass UI library
  */
-export function matchComponents(
+export async function matchComponents(
   components: ComponentNode[],
   manualMappings?: Record<string, string>
-): ComponentMatch[] {
-  const compassComponents = getCompassComponents();
+): Promise<ComponentMatch[]> {
+  const compassComponents = await getCompassComponents();
   const matches: ComponentMatch[] = [];
 
   for (const component of components) {

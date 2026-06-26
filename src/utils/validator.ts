@@ -8,10 +8,12 @@ export interface ValidationResult {
   warnings: string[];
 }
 
+type SearchableNode = PageNode | SceneNode;
+
 /**
  * Validate that Compass library is available
  */
-export function validateCompassLibrary(): ValidationResult {
+export async function validateCompassLibrary(): Promise<ValidationResult> {
   const result: ValidationResult = {
     isValid: true,
     errors: [],
@@ -32,7 +34,7 @@ export function validateCompassLibrary(): ValidationResult {
   // Also check for library components via instances
   for (const page of figma.root.children) {
     if (page.type === 'PAGE') {
-      findLibraryComponents(page, components, componentIds);
+      await findLibraryComponents(page, components, componentIds);
     }
   }
 
@@ -47,14 +49,14 @@ export function validateCompassLibrary(): ValidationResult {
 /**
  * Find library components by examining instances
  */
-function findLibraryComponents(
-  node: SceneNode,
+async function findLibraryComponents(
+  node: SearchableNode,
   components: ComponentNode[],
   componentIds: Set<string>
-): void {
-  if (node.type === 'INSTANCE' && node.mainComponent) {
-    const comp = node.mainComponent;
-    if (!componentIds.has(comp.id)) {
+): Promise<void> {
+  if (node.type === 'INSTANCE') {
+    const comp = await node.getMainComponentAsync();
+    if (comp && !componentIds.has(comp.id)) {
       components.push(comp);
       componentIds.add(comp.id);
     }
@@ -62,7 +64,7 @@ function findLibraryComponents(
   
   if ('children' in node) {
     for (const child of node.children) {
-      findLibraryComponents(child, components, componentIds);
+      await findLibraryComponents(child, components, componentIds);
     }
   }
 }
@@ -71,7 +73,7 @@ function findLibraryComponents(
  * Recursively find all components
  */
 function findComponents(
-  node: SceneNode,
+  node: SearchableNode,
   components: ComponentNode[],
   componentIds: Set<string>
 ): void {
@@ -158,10 +160,10 @@ export function validateComponentCompatibility(
 /**
  * Validate swap result
  */
-export function validateSwapResult(
+export async function validateSwapResult(
   instance: InstanceNode,
   originalComponent: ComponentNode
-): ValidationResult {
+): Promise<ValidationResult> {
   const result: ValidationResult = {
     isValid: true,
     errors: [],
@@ -182,8 +184,8 @@ export function validateSwapResult(
     return result;
   }
 
-  // Check if main component is different from original (swap should have changed it)
-  if (instance.mainComponent && instance.mainComponent.id === originalComponent.id) {
+  const mainComponent = await instance.getMainComponentAsync();
+  if (mainComponent && mainComponent.id === originalComponent.id) {
     result.warnings.push('Component swap may not have completed successfully - component unchanged.');
   }
 
@@ -222,6 +224,6 @@ export function validateLayoutIntegrity(
 /**
  * Verify no detachment occurred
  */
-export function verifyNoDetachment(instance: InstanceNode): boolean {
-  return instance.type === 'INSTANCE' && !instance.removed && instance.mainComponent !== null;
+export async function verifyNoDetachment(instance: InstanceNode): Promise<boolean> {
+  return instance.type === 'INSTANCE' && !instance.removed && (await instance.getMainComponentAsync()) !== null;
 }

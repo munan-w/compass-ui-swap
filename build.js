@@ -4,12 +4,9 @@
 
 const esbuild = require('esbuild');
 const fs = require('fs');
-const path = require('path');
 
 const isWatch = process.argv.includes('--watch');
-
-// Read UI HTML template
-const uiHtml = fs.readFileSync('src/ui.html', 'utf8');
+const runtimeTarget = 'es2017';
 
 // Build code.ts (plugin main code)
 const codeBuildOptions = {
@@ -17,7 +14,7 @@ const codeBuildOptions = {
   bundle: true,
   outfile: 'code.js',
   platform: 'node',
-  target: 'es2020',
+  target: runtimeTarget,
   format: 'cjs',
   external: ['@figma/plugin-typings'],
 };
@@ -28,7 +25,7 @@ const uiBuildOptions = {
   bundle: true,
   outfile: 'ui.js',
   platform: 'browser',
-  target: 'es2020',
+  target: runtimeTarget,
   format: 'iife',
   jsx: 'automatic',
   loader: {
@@ -42,14 +39,29 @@ const uiBuildOptions = {
   external: [],
 };
 
-// Inject UI HTML with __html__ for code.ts
+const buildUiHtml = () => {
+  const uiHtmlTemplate = fs.readFileSync('src/ui.html', 'utf8');
+  const uiBundle = fs.readFileSync('ui.js', 'utf8');
+  const safeUiBundle = uiBundle.replace(/<\/script/gi, '<\\/script');
+
+  return uiHtmlTemplate.replace('/* __COMPASS_UI_BUNDLE__ */', () => safeUiBundle);
+};
+
+const writeUiHtml = () => {
+  fs.writeFileSync('ui.html', buildUiHtml());
+};
+
+// Inject self-contained UI HTML with __html__ for code.ts
 const injectHtml = () => {
   const codeContent = fs.readFileSync('code.js', 'utf8');
-  const htmlEscaped = uiHtml.replace(/`/g, '\\`').replace(/\$/g, '\\$');
-  const injected = codeContent.replace(
-    /__html__/g,
-    '`' + htmlEscaped + '`'
-  );
+  const uiHtml = buildUiHtml();
+  const htmlReplacement = JSON.stringify(uiHtml);
+  const injected = codeContent.replace(/__html__/g, () => htmlReplacement);
+
+  if (injected === codeContent) {
+    throw new Error('Unable to inject UI HTML: __html__ placeholder was not found in code.js.');
+  }
+
   fs.writeFileSync('code.js', injected);
 };
 
@@ -62,8 +74,7 @@ async function build() {
     ]);
     
     injectHtml();
-    // Copy UI HTML
-    fs.copyFileSync('src/ui.html', 'ui.html');
+    writeUiHtml();
     console.log('✓ Build complete!');
     
     if (isWatch) {
@@ -79,7 +90,7 @@ async function build() {
             esbuild.build(uiBuildOptions)
           ]);
           injectHtml();
-          fs.copyFileSync('src/ui.html', 'ui.html');
+          writeUiHtml();
           console.log('✓ Rebuild complete!');
         } catch (error) {
           console.error('Rebuild failed:', error);
